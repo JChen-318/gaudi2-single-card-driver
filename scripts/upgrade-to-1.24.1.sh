@@ -19,7 +19,30 @@ for m in habanalabs_ib habanalabs_en habanalabs_cn habanalabs; do
 done
 
 echo
-echo "--- [2/7] 检查可用版本 ---"
+echo "--- [2/7] 检查并迁移 apt 源 / 可用版本 ---"
+REPO_SERVER="repositories.intel.com/gaudisw"
+LIST=/etc/apt/sources.list.d/habanalabs_synapseai.list
+KEYRING=/usr/share/keyrings/habana-artifactory.gpg
+CODENAME=$(. /etc/os-release 2>/dev/null; echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-noble}}")
+if [ ! -f "$LIST" ] || grep -Eq '^[^#]*vault\.habana\.ai' "$LIST" 2>/dev/null || ! grep -Fq "https://${REPO_SERVER}/debian" "$LIST" 2>/dev/null; then
+    echo "  迁移/配置 Intel Gaudi apt 源 -> https://${REPO_SERVER}/debian (${CODENAME})..."
+    mkdir -p /usr/share/keyrings
+    if command -v gpg >/dev/null 2>&1; then
+        if ! curl -fsSL --connect-timeout 30 "https://${REPO_SERVER}/gaudi-general/keyPairs/primary/public" \
+            | gpg --dearmor --yes -o "$KEYRING"; then
+            echo "  ❌ GPG 公钥导入失败"; exit 1
+        fi
+    else
+        KEYRING=/usr/share/keyrings/habana-artifactory.asc
+        if ! curl -fsSL --connect-timeout 30 "https://${REPO_SERVER}/gaudi-general/keyPairs/primary/public" \
+            > "$KEYRING"; then
+            echo "  ❌ GPG 公钥下载失败"; exit 1
+        fi
+    fi
+    chmod 644 "$KEYRING"
+    echo "deb [signed-by=${KEYRING}] https://${REPO_SERVER}/debian ${CODENAME} main" > "$LIST"
+    apt-get update -qq || true
+fi
 echo "habanalabs-dkms 可用版本:"
 apt-cache madison habanalabs-dkms 2>/dev/null | awk '{print "  "$2" "$3}' | head -6
 echo "habanalabs-rdma-core 可用版本:"

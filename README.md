@@ -59,6 +59,7 @@ This is a **community adaptation for a specific hardware combination**. The inst
 | Slot | A CPU-connected PCIe x16 slot; the tested link negotiated Gen3 x8 |
 | Power | The documented adapter setup uses **48 V / 54 V auxiliary power**, not an ordinary 12 V PCIe power lead |
 | Operating system | Ubuntu; the recorded working setup uses 24.04.4 |
+| Upstream repo | `repositories.intel.com/gaudisw` (Intel retired `vault.habana.ai` DNS; the new repo currently hosts Gaudi `1.24.0+`) |
 | Access / tools | `sudo`, `gcc`, `make`, `dkms`, `curl`, `dpkg-deb`, and Python 3.12 for the pinned wheels |
 | IOMMU | `iommu=pt` in the active boot command line; device group type `identity` |
 | Module options | `nic_ports_ext_mask=0`; **do not add `card_type=0`** |
@@ -192,6 +193,7 @@ This was recorded with both 1.18.0 and 1.24.1. The working solution uses the ser
 | Zero-byte DKMS module | Source patched under `/usr/src/`; force the documented rebuild |
 | SCAL cluster setup failure | `nic_ports_ext_mask=0`; no `card_type=0` |
 | PyTorch cannot use HPU | Habana wheels installed last; `/etc/profile.d/habanalabs.sh` loaded |
+| APT/download fails on `vault.habana.ai` | Upstream retired `vault.habana.ai` DNS; migrate to `repositories.intel.com/gaudisw` and GPG key `gaudi-general/keyPairs/primary/public` (handled automatically by `install-gaudi2.sh`) |
 | Need to inspect a compressed module | Decompress it before searching for the patch marker |
 | CPLD version `0x10` | Check the corrected hardware guide; this value alone is not a fault |
 
@@ -231,7 +233,7 @@ The README is in English. The detailed installation and investigation records be
 | Script | Purpose |
 |:---|:---|
 | [`install-gaudi2.sh`](scripts/install-gaudi2.sh) | Main Gaudi 1.24.1 deployment entry point |
-| [`install-gaudi2-1.18.0-legacy.sh`](scripts/install-gaudi2-1.18.0-legacy.sh) | Legacy installation and rollback reference |
+| [`install-gaudi2-1.18.0-legacy.sh`](scripts/install-gaudi2-1.18.0-legacy.sh) | Legacy installation and rollback reference (1.18.0 is no longer hosted on `repositories.intel.com/gaudisw`; offline backup required) |
 | [`patch-gaudi.py`](scripts/patch-gaudi.py) | Re-runnable source-patch helper |
 | [`patch-hr-pgt.py`](scripts/patch-hr-pgt.py) / [`patch-nic-skip.py`](scripts/patch-nic-skip.py) | Diagnostic isolation patches |
 | [`netconsole-listen.py`](scripts/netconsole-listen.py) | Remote kernel-log receiver |

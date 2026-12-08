@@ -18,8 +18,12 @@
 #    sudo ./install-gaudi2.sh --verify-only   # 只做验证
 #    sudo ./install-gaudi2.sh --help
 #
-#  适用：Ubuntu 24.04 / kernel 6.8 / habanalabs 1.18.0
+#  适用：Ubuntu 24.04 / kernel 6.8 / habanalabs 1.18.0（遗留参考）
 #        非 Intel 认证平台上的单张 Gaudi2 HL-225
+#
+#  注意：上游已停用 vault.habana.ai 并迁移至 repositories.intel.com/gaudisw，
+#        新仓库仅保留 1.24.0+ 版本，1.18.0 在线源已不可用（需本地离线备份，
+#        或改用主脚本 install-gaudi2.sh 安装 1.24.1）。
 # =============================================================================
 
 set -o pipefail
@@ -30,7 +34,7 @@ RELEASE_ID="524"
 PKG_VER="${HABANA_VERSION}-${RELEASE_ID}"        # 1.18.0-524
 TORCH_VER="2.4.0"
 PT_MODULES_TGZ="pytorch_modules-v2.4.0_${HABANA_VERSION}_${RELEASE_ID}.tgz"
-HABANA_SERVER="vault.habana.ai"
+HABANA_SERVER="repositories.intel.com/gaudisw"
 WORKDIR="/tmp/gaudi2-install"
 LOG="$WORKDIR/install.log"
 
@@ -143,7 +147,7 @@ install_base() {
     else
         info "下载官方安装器 ..."
         if ! curl -sSL --connect-timeout 30 -o "$WORKDIR/hli.sh" \
-             "https://${HABANA_SERVER}/artifactory/gaudi-installer/${HABANA_VERSION}/habanalabs-installer.sh"; then
+             "https://${HABANA_SERVER}/gaudi-installer/${HABANA_VERSION}/habanalabs-installer.sh"; then
             warn "下载安装器失败，走手动路线"
         else
             chmod +x "$WORKDIR/hli.sh"
@@ -155,15 +159,17 @@ install_base() {
     fi
 
     # ---- 手动保证关键组件（幂等） ----
-    info "配置 apt 源 ..."
+    info "配置 apt 源与 GPG 公钥 ..."
     apt-get install -y -qq lsb-release >/dev/null 2>&1 || true
+    mkdir -p /usr/share/keyrings
+    curl -fsSL --connect-timeout 30 "https://${HABANA_SERVER}/gaudi-general/keyPairs/primary/public" \
+        2>/dev/null | gpg --dearmor --yes -o /usr/share/keyrings/habana-artifactory.gpg 2>/dev/null || true
+    chmod 644 /usr/share/keyrings/habana-artifactory.gpg 2>/dev/null || true
     cat > /etc/apt/sources.list.d/habanalabs_synapseai.list <<EOF
-deb https://${HABANA_SERVER}/artifactory/debian $(. /etc/os-release; echo ${UBUNTU_CODENAME:-noble}) main
+deb [signed-by=/usr/share/keyrings/habana-artifactory.gpg] https://${HABANA_SERVER}/debian $(. /etc/os-release; echo ${UBUNTU_CODENAME:-noble}) main
 EOF
-    curl -sSL --connect-timeout 30 "https://${HABANA_SERVER}/artifactory/api/gpg/key/public" \
-        2>/dev/null | gpg --dearmor -o /usr/share/keyrings/habana.gpg 2>/dev/null || true
 
-    # 给 vault 配代理需要时用（可选）
+    # 给仓库配代理需要时用（可选）
     apt-get update -qq 2>/dev/null || warn "apt update 有警告（可能网络问题）"
 
     info "安装/确认 habanalabs 关键包 ..."
@@ -191,7 +197,7 @@ EOF
 # apt 下载失败时（Habana deb 走 S3）逐个 curl
 install_deb_fallback() {
     local pkg="$1"
-    local url="https://${HABANA_SERVER}/artifactory/debian/$(. /etc/os-release; echo ${UBUNTU_CODENAME:-noble})/pool/main/h/${pkg}/${pkg}_${PKG_VER}_all.deb"
+    local url="https://${HABANA_SERVER}/debian/$(. /etc/os-release; echo ${UBUNTU_CODENAME:-noble})/pool/main/h/${pkg}/${pkg}_${PKG_VER}_all.deb"
     local out="$WORKDIR/${pkg}.deb"
     # 先问 apt 要精确 URL 列表
     local urls
@@ -427,7 +433,7 @@ install_pytorch() {
         return
     fi
 
-    local URL="https://${HABANA_SERVER}/artifactory/gaudi-pt-modules/${HABANA_VERSION}/${RELEASE_ID}/pytorch/ubuntu2404/${PT_MODULES_TGZ}"
+    local URL="https://${HABANA_SERVER}/gaudi-pt-modules/${HABANA_VERSION}/${RELEASE_ID}/pytorch/ubuntu2404/${PT_MODULES_TGZ}"
     local TGZ="$WORKDIR/$PT_MODULES_TGZ"
     local DIR="$WORKDIR/ptmodules"
 

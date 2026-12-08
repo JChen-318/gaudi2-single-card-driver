@@ -28,12 +28,15 @@
 set -o pipefail
 
 # ---------------------------- 配置区 ------------------------------------------
+REPO_SERVER="repositories.intel.com/gaudisw"
 GAUDI_VER="1.24.1"
 GAUDI_REV="482"
 PT_VER="2.11.0"
 PT_BUILD="009b5f6"
 TORCH_FORK="torch-${PT_VER}a0+git${PT_BUILD}-cp312-cp312-linux_x86_64.whl"
-PT_TGZ_URL="https://vault.habana.ai/artifactory/gaudi-pt-modules/${GAUDI_VER}/${GAUDI_REV}/pytorch/ubuntu2404/pytorch_modules-v${PT_VER}_${GAUDI_VER}_${GAUDI_REV}.tgz"
+PT_TGZ_URL="https://${REPO_SERVER}/gaudi-pt-modules/${GAUDI_VER}/${GAUDI_REV}/pytorch/ubuntu2404/pytorch_modules-v${PT_VER}_${GAUDI_VER}_${GAUDI_REV}.tgz"
+HABANA_GPG_URL="https://${REPO_SERVER}/gaudi-general/keyPairs/primary/public"
+HABANA_KEYRING="/usr/share/keyrings/habana-artifactory.gpg"
 PKGS="habanalabs-dkms habanalabs-firmware habanalabs-firmware-odm habanalabs-firmware-tools habanalabs-graph habanalabs-qual habanalabs-thunk"
 WORKDIR="/opt/gaudi-install"
 LOG="${WORKDIR}/install-$(date +%Y%m%d-%H%M%S).log"
@@ -278,20 +281,50 @@ hdr "阶段 2/10 · 安装 Gaudi ${GAUDI_VER} 软件栈"
 if [ "$VERIFY_ONLY" = 1 ]; then
     info "--verify-only:跳过安装"
 else
-    # --- apt 源 ---
+    # --- apt 源与 GPG 公钥(上游已由 vault.habana.ai 迁移至 repositories.intel.com/gaudisw) ---
+    CODENAME=$(. /etc/os-release 2>/dev/null; echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-noble}}")
     LIST=/etc/apt/sources.list.d/habanalabs_synapseai.list
-    if [ ! -f "$LIST" ]; then
-        info "添加 Habana apt 源..."
-        echo "deb https://vault.habana.ai/artifactory/debian noble main" | $SUDO tee "$LIST" >/dev/null
+    KEYRING="$HABANA_KEYRING"
+    $SUDO mkdir -p /usr/share/keyrings
+    if command -v gpg >/dev/null 2>&1; then
+        info "导入 Intel Gaudi APT GPG 公钥..."
+        if ! curl -fsSL --connect-timeout 30 "$HABANA_GPG_URL" | $SUDO gpg --dearmor --yes -o "$KEYRING"; then
+            die "无法下载或导入 GPG 公钥: $HABANA_GPG_URL"
+        fi
+    else
+        KEYRING="/usr/share/keyrings/habana-artifactory.asc"
+        info "导入 Intel Gaudi APT GPG 公钥 (ASCII)..."
+        if ! curl -fsSL --connect-timeout 30 "$HABANA_GPG_URL" | $SUDO tee "$KEYRING" >/dev/null; then
+            die "无法下载 GPG 公钥: $HABANA_GPG_URL"
+        fi
     fi
-    ok "apt 源已就绪: $($SUDO cat $LIST | grep -v '^#' | head -1)"
+    $SUDO chown root:root "$KEYRING" && $SUDO chmod 644 "$KEYRING"
+
+    REPO_LINE="deb [signed-by=${KEYRING}] https://${REPO_SERVER}/debian ${CODENAME} main"
+    if [ ! -f "$LIST" ] || grep -q 'vault\.habana\.ai' "$LIST" 2>/dev/null || ! grep -Fq "https://${REPO_SERVER}/debian" "$LIST" 2>/dev/null || ! grep -Fq "signed-by=${KEYRING}" "$LIST" 2>/dev/null; then
+        if [ -f "$LIST" ] && grep -q 'vault\.habana\.ai' "$LIST" 2>/dev/null; then
+            warn "检测到旧仓库地址 vault.habana.ai(DNS 已下线),自动迁移至 ${REPO_SERVER}..."
+        else
+            info "配置 Intel Gaudi apt 源..."
+        fi
+        echo "$REPO_LINE" | $SUDO tee "$LIST" >/dev/null
+    fi
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+        [ -f "$f" ] || continue
+        [ "$f" = "$LIST" ] && continue
+        if grep -Eq '^[^#]*vault\.habana\.ai' "$f" 2>/dev/null; then
+            warn "在 $f 中检测到已下线的 vault.habana.ai,自动注释该行..."
+            $SUDO sed -i 's|^\([^#].*vault\.habana\.ai.*\)|# [deprecated vault.habana.ai] \1|' "$f"
+        fi
+    done
+    ok "apt 源已就绪: $($SUDO grep -v '^#' "$LIST" | head -1)"
 
     # --- 代理提示 ---
     if [ -n "${http_proxy:-}${https_proxy:-}" ]; then
         info "检测到代理: ${https_proxy:-$http_proxy}"
     fi
-    info "提示: vault.habana.ai 会 302 跳转到 AWS S3。"
-    info "      如果下载超时,请把 apt 代理配成【全局】(见文档 §3.1)"
+    info "提示: 上游仓库已迁移至 ${REPO_SERVER} (CloudFront/S3)。"
+    info "      如果下载超时,请检查网络或把 apt 代理配成【全局】(见文档 §3.1)"
 
     # --- 卸载旧版本 ---
     INSTALLED=$(dpkg -l 2>/dev/null | awk '/^ii +habanalabs/{print $2}' | tr '\n' ' ')
@@ -310,9 +343,9 @@ else
     info "安装:$SPEC"
     if ! $SUDO apt-get install -y --allow-downgrades $SPEC 2>&1 | tail -15 | sed 's/^/       /'; then
         die "安装失败。常见原因:
-       1. apt 代理未覆盖 S3 跳转 → 配【全局】代理
-       2. vault.habana.ai 不可达
-       可尝试:https://vault.habana.ai/artifactory/debian 的 .deb 手动下载"
+       1. 网络或 apt 代理未正确配置 → 建议配【全局】代理
+       2. ${REPO_SERVER} 不可达或残留旧的 vault.habana.ai 源
+       可尝试:https://${REPO_SERVER}/debian 的 .deb 手动下载"
     fi
 
     NEWVER=$(dpkg -l 2>/dev/null | awk '/^ii +habanalabs-dkms/{print $3}' | head -1)
